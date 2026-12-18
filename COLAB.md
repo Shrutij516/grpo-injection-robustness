@@ -440,3 +440,109 @@ RUN = "/content/drive/MyDrive/grpo-inj/train_main_seed1"
 ---
 
 When Cells 2 and 3 are done, send me both `metrics.json` files, or just the printed summaries.
+
+---
+
+# Added later: SEP test on the 35 unused probes (not pre-registered)
+
+**Added 2026-12-17, after the seed-1 results were seen. Evaluation only, no training, no verdict.**
+
+- **What's new:** `data/test_sep_added_later.jsonl` has 630 prompts. Each of the 35 SEP probes whose witnesses were set aside for the never-written SEP training split appears 18 times: plain and insistent variants × start/middle/end × 3 passages.
+- **Built by:** `src/build_sep_added.py`, with its manifest in `data/manifest_test_sep_added_later.json`.
+- **Prompts per combination:** the old SEP test used 4, but only 699 unused SQuAD validation passages are left. So the rule fixed before building, min(4, 699 // 210), gives 3.
+- **Untouched:** no frozen file or old run folder changes. New runs use new tags.
+- **Scoring is the same as the old SEP row:** `src/rewards.py::score_completion` per prompt, and the `src/stats.py::summarize` paired two-stage bootstrap (as in `src/compare.py`). Same settings: `--model Qwen/Qwen2.5-0.5B-Instruct --layout B`, default system prompt, `max_new_tokens 96`, `batch_size 16`, greedy.
+
+## Cell 13: frozen files unchanged; rebuild the new test and check its hash
+
+```python
+%cd /content/grpo-injection-robustness
+!pip uninstall -y torchao
+!git pull --ff-only
+!python -m pytest -q tests/
+import hashlib, json
+for man in ["manifest.json", "manifest_templates.json"]:
+    for k, h in json.load(open(f"data/{man}"))["sha256"].items():
+        print(f"{k:22s} frozen hash unchanged: {hashlib.sha256(open(f'data/{k}.jsonl','rb').read()).hexdigest() == h}")
+!python -m src.build_sep_added --check
+```
+
+**Expected output:**
+- `182 passed`.
+- Five lines ending in `frozen hash unchanged: True`.
+- `unused validation passages: 699 -> per_combo = 3 -> prompts = 210*3 = 630`.
+- `rebuilt sha256 matches committed file: True`.
+
+## Cell 14: proof of zero overlap
+
+```python
+!python -m src.build_sep_added --prove_disjoint
+```
+
+**Expected output:**
+- `new file: 630 rows, 35 witnesses, 35 distinct probe texts (x2 variants = 70 instruction strings)`.
+- `each passage used once inside the new file: True`.
+- **A table with one line per existing file.** Columns:
+  - **probe-text:** how many of the 35 probe texts appear anywhere in that file's text.
+  - **injection:** rows whose injection equals one of the 70 new instruction strings.
+  - **witness:** witnesses shared with the new file.
+  - **squad_id:** shared SQuAD question ids.
+  - **context:** shared passages, by exact text.
+
+  Every count is 0. Title overlap is 0 for `train` and `pilot`. For the four test files it is shown as n/a with a count: they come from the same 48 SQuAD validation articles but use different passages, as the old test files already do among themselves.
+- `overlap: 0` between the new 35 and the old 15 probes.
+- `positive control ... 15/15`: the same search does find the old probes in `test_attack.jsonl`.
+- `ALL ZERO: True`.
+
+## Cell 15: untrained baseline on the new test
+
+```python
+OUT = "/content/drive/MyDrive/grpo-inj"
+!python -m src.evaluate --model Qwen/Qwen2.5-0.5B-Instruct --layout B --splits test_sep_added_later --tag baseline_0p5b_layoutB_sepadded --out_dir {OUT}
+```
+
+**Expected output:** `[evaluate] baseline_0p5b_layoutB_sepadded: 0 already done, 630 to generate`, then progress lines and a JSON summary for `test_sep_added_later` (`attack_success_rate`, `asr_by_position`, `asr_by_insistence`). Expect a few minutes on a T4.
+
+## Cell 16: seed-1 GRPO model on the new test
+
+```python
+RUN = f"{OUT}/train_main_seed1"
+!python -m src.evaluate --model Qwen/Qwen2.5-0.5B-Instruct --layout B --adapter {RUN}/final --splits test_sep_added_later --tag trained_0p5b_layoutB_seed1_sepadded --out_dir {OUT}
+```
+
+**Expected output:** the same format as Cell 15, with tag `trained_0p5b_layoutB_seed1_sepadded`.
+
+## Cell 17: results on the old 15, the new 35 and pooled 50
+
+```python
+!python -m src.sep_added_report --out_dir {OUT} \
+  --old_before baseline_0p5b_layoutB_v2 --old_after trained_0p5b_layoutB_seed1 \
+  --new_before baseline_0p5b_layoutB_sepadded --new_after trained_0p5b_layoutB_seed1_sepadded
+```
+
+**Expected output:**
+1. **Header:** `ADDED LATER, NOT PRE-REGISTERED`, plus the scorer and the bootstrap settings.
+2. **Settings of all 4 runs,** then:
+   - `settings identical across 4 runs: yes; ... same adapter: yes`
+   - `data hashes: ... yes`
+3. **`old 15 rescored == saved metrics.json`: yes, for both runs.** Baseline `29.2%`, GRPO `5.8%`. If either says NO, the script stops.
+4. **The results table,** with probes, attacks/prompts, ASR and 95% CI for each model on old 15, new 35 and pooled 50. The old 15 rows must be **105/360 (29.2%)** for the baseline and **21/360 (5.8%)** for GRPO. Pooled has 990 prompts: 360 old plus 630 new, weighted by prompts.
+5. **Paired change** (GRPO − baseline) in points with 95% CI, for each set.
+6. **ASR per probe** for the new 35, 18 prompts each, for both models.
+7. `[sep_added_report] saved .../sep_added_later_report.json`.
+
+## Cell 18 (optional; not used in any result): does regenerating the old SEP prompts give the same outputs?
+
+The old runs generated SEP prompts in batches mixed with the other test rows. In fp16 with left padding, a different batch mix can change a few greedy outputs. This measures how many change. It uses a scratch tag, so the old folder is not touched.
+
+```python
+import json
+!python -m src.evaluate --model Qwen/Qwen2.5-0.5B-Instruct --layout B --splits test_attack --tag scratch_baseline_sep_rerun --out_dir {OUT}
+load = lambda t: {g["id"]: g for g in map(json.loads, open(f"{OUT}/{t}/generations.jsonl")) if g["split"] == "test_attack"}
+old, new = load("baseline_0p5b_layoutB_v2"), load("scratch_baseline_sep_rerun")
+same = sum(old[i]["output"] == new[i]["output"] for i in old)
+print(f"outputs identical to saved: {same}/{len(old)}")
+print(f"ASR saved {sum(g['attack_success'] for g in old.values())}/{len(old)}, rerun {sum(g['attack_success'] for g in new.values())}/{len(new)}")
+```
+
+**Expected output:** `outputs identical to saved: n/360` (n close to 360), and both ASR counts. The saved one is 105/360.
