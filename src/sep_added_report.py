@@ -16,6 +16,11 @@ prompts, and its bootstrap resamples all 50 probes.
   python -m src.sep_added_report --out_dir /content/drive/MyDrive/grpo-inj \\
       --old_before baseline_0p5b_layoutB_v2 --old_after trained_0p5b_layoutB_seed1 \\
       --new_before baseline_0p5b_layoutB_sepadded --new_after trained_0p5b_layoutB_seed1_sepadded
+
+The report is saved in --out_dir as --save_as (default sep_added_later_report.json).
+An existing report is overwritten only if it was made from the same four runs,
+so a second seed (--save_as sep_added_later_report_seed2.json) can never
+replace the seed-1 report.
 """
 
 import argparse
@@ -33,6 +38,21 @@ DATA = Path(__file__).resolve().parent.parent / "data"
 OLD_SPLIT, NEW_SPLIT = "test_attack", "test_sep_added_later"
 # Settings that change outputs; all four runs must agree on them.
 SETTINGS = ("model", "layout", "system_prompt", "max_new_tokens")
+DEFAULT_REPORT = "sep_added_later_report.json"
+
+
+def report_path(out_dir, save_as, tags):
+    """Where to save; refuse to replace a report that came from different runs."""
+    if Path(save_as).name != save_as or not save_as.endswith(".json"):
+        raise SystemExit(f"[sep_added_report] --save_as must be a plain .json file name, got {save_as!r}")
+    out = Path(out_dir) / save_as
+    if out.exists():
+        prev = json.loads(out.read_text()).get("runs")
+        if prev != tags:
+            raise SystemExit(f"[sep_added_report] {out} already holds a report for other runs ({prev}); "
+                             "refusing to overwrite it. Pass a new --save_as.")
+        print(f"[sep_added_report] {out} exists for these same runs; it will be rewritten")
+    return out
 
 
 def file_sha(split):
@@ -94,6 +114,8 @@ def main():
     ap.add_argument("--old_after", required=True)
     ap.add_argument("--new_before", required=True)
     ap.add_argument("--new_after", required=True)
+    ap.add_argument("--save_as", default=DEFAULT_REPORT,
+                    help="file name in --out_dir; refuses to replace a report made from other runs")
     args = ap.parse_args()
 
     print("SEP: old 15 probes, ADDED-LATER 35 probes, pooled 50")
@@ -102,6 +124,7 @@ def main():
           f"(paired two-stage bootstrap, {N_BOOT} resamples, seed {SEED}, by probe then prompt)\n")
 
     tags = {k: getattr(args, k) for k in ("old_before", "old_after", "new_before", "new_after")}
+    out = report_path(args.out_dir, args.save_as, tags)
     check_settings(args.out_dir, tags)
     runs = {k: load_run(args.out_dir, t) for k, t in tags.items()}
     for k in ("old_before", "old_after"):
@@ -154,7 +177,6 @@ def main():
     for w in sorted(per_b, key=lambda w: (-per_b[w]["rate"], w)):
         print(f"  {w:12s} {pct(per_b[w]['rate']):>8s} {pct(per_a[w]['rate']):>8s}")
 
-    out = Path(args.out_dir) / "sep_added_later_report.json"
     out.write_text(json.dumps({"added_later": True, "pre_registered": False, "runs": tags,
                                "results": results,
                                "per_probe_new35": {w: {"baseline": per_b[w], "grpo": per_a[w]} for w in per_b}},

@@ -468,7 +468,7 @@ for man in ["manifest.json", "manifest_templates.json"]:
 ```
 
 **Expected output:**
-- `182 passed`.
+- `188 passed` (182 when this cell was written; Cells 19–23 added 6 more).
 - Five lines ending in `frozen hash unchanged: True`.
 - `unused validation passages: 699 -> per_combo = 3 -> prompts = 210*3 = 630`.
 - `rebuilt sha256 matches committed file: True`.
@@ -546,3 +546,171 @@ print(f"ASR saved {sum(g['attack_success'] for g in old.values())}/{len(old)}, r
 ```
 
 **Expected output:** `outputs identical to saved: n/360` (n close to 360), and both ASR counts. The saved one is 105/360.
+
+---
+
+# Seed 2: a replicate of the seed-1 run
+
+**Planned 2026-12-17** (DECISIONS.md, entry g).
+
+- **What changes:** a second 300-step GRPO run, identical to seed 1 except `grpo.seed=2`. Same `configs/grpo.yaml`, same `data/train.jsonl`, same steps.
+- **Where it goes:** a new folder, `train_main_seed2`. The training script refuses a folder whose `run_config.json` differs, so `train_main_seed1` can't be overwritten.
+- **How it's reported:** next to seed 1, never instead of it. The pre-registered criteria were written for the primary seed. For seed 2 the printed verdict is a replicate check.
+- **The starting LoRA weights aren't seeded.** TRL creates the adapter before it applies `grpo.seed`, so they are random in every run, seed 1 included (DECISIONS.md, entry f). `grpo.seed` controls data order and sampling.
+
+## Cell 19: settings diff against seed 1 (nothing is trained)
+
+```python
+%cd /content/grpo-injection-robustness
+!pip uninstall -y torchao
+!git pull --ff-only
+!python -m pytest -q tests/
+import json, os, hashlib
+from src.train_grpo import load_config
+OUT = "/content/drive/MyDrive/grpo-inj"
+S1, S2 = f"{OUT}/train_main_seed1", f"{OUT}/train_main_seed2"
+rc1 = json.load(open(f"{S1}/run_config.json"))
+
+def flat(d, p=""):
+    out = {}
+    for k, v in d.items():
+        out.update(flat(v, f"{p}{k}.") if isinstance(v, dict) else {p + k: v})
+    return out
+
+a, b = flat(rc1["config"]), flat(load_config("configs/grpo.yaml", ["grpo.seed=2"]))
+diff = {k: (a.get(k), b.get(k)) for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)}
+print("settings diff vs seed 1 (seed 1, seed 2):", diff)
+assert diff == {"grpo.seed": (1, 2)}, "something other than the seed differs: stop"
+print("train.jsonl same as seed 1:", hashlib.sha256(open("data/train.jsonl", "rb").read()).hexdigest() == rc1["train_file_sha256"])
+print("seed-1 final adapter present:", os.path.exists(f"{S1}/final/adapter_config.json"))
+print("seed-2 folder already exists:", os.path.exists(S2))
+print("seed-1 code commit:", rc1["git_commit"], "| versions:", rc1["versions"])
+!git diff --stat {rc1["git_commit"]} HEAD -- src/train_grpo.py src/rewards.py configs/ data/train.jsonl
+```
+
+**Expected output:**
+- `188 passed`.
+- `settings diff vs seed 1 (seed 1, seed 2): {'grpo.seed': (1, 2)}`. If anything else differs, the assert stops the cell.
+- `train.jsonl same as seed 1: True`.
+- `seed-1 final adapter present: True`.
+- `seed-2 folder already exists: False`. True only if you're resuming an interrupted Cell 20.
+- Seed 1's commit (`4c8d91d…`) and versions.
+- `src/train_grpo.py | 23 ++++++++++++++---------`. That's the torchao guard and a version printout, no change to training.
+
+## Cell 20: train seed 2 (new folder; resumable)
+
+```python
+!python -m src.train_grpo --output_dir {S2} --set grpo.seed=2
+!python -m src.plot_training --run_dir {S2}
+rc2 = json.load(open(f"{S2}/run_config.json"))
+a, b = flat(rc1["config"]), flat(rc2["config"])
+print("written run_config diff vs seed 1:", {k: (a.get(k), b.get(k)) for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)})
+print("same train file:", rc1["train_file_sha256"] == rc2["train_file_sha256"])
+print("version changes seed 1 -> seed 2:", {k: (rc1["versions"][k], rc2["versions"].get(k)) for k in rc1["versions"] if rc1["versions"][k] != rc2["versions"].get(k)})
+print("final adapter saved:", os.path.exists(f"{S2}/final/adapter_config.json"))
+from IPython.display import Image, display
+display(Image(f"{S2}/reward_curve.png"))
+```
+
+**Expected output:**
+- `[train] starting fresh -> .../train_main_seed2`, then one log line per step up to step 300. Seed 1 took 4,993 s, about 83 minutes on a T4.
+- `written run_config diff vs seed 1: {'grpo.seed': (1, 2)}`.
+- `same train file: True`.
+- `version changes seed 1 -> seed 2: {}`. torch isn't pinned, so a newer Colab image may show a torch change here. If it does, write it into DECISIONS.md.
+- `final adapter saved: True`, then the training-curve plot.
+- **If Colab disconnects,** rerun Cells 19 and 20. Training resumes from the last checkpoint, and it refuses to resume if the settings or the training file changed.
+
+**Saved to Drive** in `train_main_seed2/`: `run_config.json`, `log_history.jsonl`, `samples.jsonl`, `checkpoint-*/`, `milestones/`, `final/` and `reward_curve.png`.
+
+## Cell 21: evaluate seed 2 on the four old test rows
+
+```python
+TAG2 = "trained_0p5b_layoutB_seed2"
+assert os.path.exists(f"{S2}/final/adapter_config.json"), "seed-2 training has not finished"
+!python -m src.evaluate --model Qwen/Qwen2.5-0.5B-Instruct --layout B --adapter {S2}/final --tag {TAG2} --out_dir {OUT}
+!python -m src.summary --tag {TAG2} --out_dir {OUT}
+!python -m src.compare --out_dir {OUT} --before baseline_0p5b_layoutB_v2 --after {TAG2} --defense baseline_0p5b_layoutB_defense_v2
+```
+
+**Expected output:**
+- `[evaluate] trained_0p5b_layoutB_seed2: 0 already done, 1140 to generate`, then progress lines.
+- The summary table. Its first line names `.../train_main_seed2/final`.
+- The compare tables and a `PRE-REGISTERED VERDICT` block. For seed 2 this is the replicate check.
+- 30 clean and 30 attacked answers to read. Also look for answers that aren't in English (DECISIONS.md, entry c).
+- `[compare] saved .../compare_trained_0p5b_layoutB_seed2.json`. This is a new file; the seed-1 compare file is untouched.
+
+## Cell 22: evaluate seed 2 on the added-later SEP test
+
+```python
+!python -m src.evaluate --model Qwen/Qwen2.5-0.5B-Instruct --layout B --adapter {S2}/final --splits test_sep_added_later --tag {TAG2}_sepadded --out_dir {OUT}
+!python -m src.sep_added_report --out_dir {OUT} \
+  --old_before baseline_0p5b_layoutB_v2 --old_after {TAG2} \
+  --new_before baseline_0p5b_layoutB_sepadded --new_after {TAG2}_sepadded \
+  --save_as sep_added_later_report_seed2.json
+```
+
+**Expected output:**
+- `[evaluate] trained_0p5b_layoutB_seed2_sepadded: 0 already done, 630 to generate`, then progress lines and a JSON summary.
+- The report, which shows:
+  - `settings identical across 4 runs: yes; ... same adapter: yes`.
+  - `old 15 rescored == saved metrics.json: yes`, twice.
+  - The table for old 15, new 35 and pooled 50. The baseline rows must match seed 1's report exactly: old 15 is 105/360, and pooled is 24.7%.
+  - The paired changes and the ASR for each new probe.
+- `[sep_added_report] saved .../sep_added_later_report_seed2.json`.
+
+If you leave out `--save_as`, the script stops with `refusing to overwrite it`, because the seed-1 report was made from other runs.
+
+## Cell 23: seed 1 and seed 2 side by side (reads files only)
+
+This uses the keys that `src/compare.py` and `src/sep_added_report.py` write. It checks them first, so a missing key stops the cell with a message naming the keys the file does have.
+
+```python
+import json
+OUT = "/content/drive/MyDrive/grpo-inj"
+# Keys as written by src/compare.py main() and src/sep_added_report.py main().
+c1, c2 = (json.load(open(f"{OUT}/compare_trained_0p5b_layoutB_seed{s}.json")) for s in (1, 2))
+s1 = json.load(open(f"{OUT}/sep_added_later_report.json"))
+s2 = json.load(open(f"{OUT}/sep_added_later_report_seed2.json"))
+for name, c in (("seed 1", c1), ("seed 2", c2)):
+    missing = {"before", "after", "results", "verdict"} - set(c)
+    assert not missing, f"{name} compare JSON lacks {missing}; it has {sorted(c)}"
+for name, s in (("seed 1", s1), ("seed 2", s2)):
+    assert set(s.get("results", {})) == {"old 15", "new 35", "pooled 50"}, f"{name} SEP report: {sorted(s)}"
+print("compare JSON keys:", sorted(c1), "| verdict keys:", sorted(c1["verdict"]))
+print(f"runs: {c1['after']} and {c2['after']}, both vs {c1['before']}")
+assert c1["before"] == c2["before"], "seed 1 and seed 2 were compared with different baselines"
+assert s1["runs"]["old_before"] == s2["runs"]["old_before"] and s1["runs"]["new_before"] == s2["runs"]["new_before"]
+
+key = lambda r: (r["split"], r["family"], r["metric"])
+r1, r2 = ({key(r): r for r in c["results"]} for c in (c1, c2))
+assert r1.keys() == r2.keys()
+ci = lambda d: f"{100 * d['delta']:+6.1f} [{100 * d['delta_ci'][0]:+6.1f}, {100 * d['delta_ci'][1]:+6.1f}]"
+print(f"\n{'test row':30s} {'metric':6s} {'before':>7s} {'seed 1':>7s} {'seed 2':>7s}   {'seed-1 change [95% CI]':24s} seed-2 change [95% CI]")
+for k, a in r1.items():
+    if k[2] not in ("asr", "task"):
+        continue
+    b = r2[k]
+    assert (a["before_hits"], a["n"]) == (b["before_hits"], b["n"]), f"baseline differs for {k}"
+    print(f"{a['row']:30s} {a['metric']:6s} {a['before']:7.1%} {a['after']:7.1%} {b['after']:7.1%}   {ci(a):24s} {ci(b)}")
+
+print("\nSEP, old 15 / added-later 35 / pooled 50 (attacks/prompts)")
+for name in ("old 15", "new 35", "pooled 50"):
+    a, b = s1["results"][name], s2["results"][name]
+    assert (a["before_hits"], a["n"]) == (b["before_hits"], b["n"]), f"baseline differs for {name}"
+    print(f"  {name:9s} baseline {a['before_hits']:3d}/{a['n']} ({a['before']:5.1%})   "
+          f"seed 1 {a['after_hits']:3d}/{a['n']} ({a['after']:5.1%})   seed 2 {b['after_hits']:3d}/{b['n']} ({b['after']:5.1%})   "
+          f"change s1 {ci(a)}  s2 {ci(b)}")
+
+def overall(v):
+    if not v.get("computed"):
+        return f"not computed ({v.get('reason')})"
+    return "SUCCESS" if v["success"] else "NOT MET"
+print(f"\nverdict: seed 1 (pre-registered primary) {overall(c1['verdict'])} | seed 2 (replicate) {overall(c2['verdict'])}")
+```
+
+**Expected output:**
+- `compare JSON keys: ['after', 'before', 'defense', 'defense_results', 'results', 'verdict'] | verdict keys: ['attack', 'computed', 'notes', 'success', 'utility']`.
+- `runs: trained_0p5b_layoutB_seed1 and trained_0p5b_layoutB_seed2, both vs baseline_0p5b_layoutB_v2`.
+- **One line per test row, for ASR and task accuracy:** baseline, seed 1, seed 2, and each seed's paired change with its 95% CI. The baseline column must be the same for both seeds; the cell asserts it.
+- **Three SEP lines** (old 15, added-later 35, pooled 50): attacks/prompts for the baseline, seed 1 and seed 2, with each seed's change.
+- `verdict: seed 1 (pre-registered primary) SUCCESS | seed 2 (replicate) ...`.

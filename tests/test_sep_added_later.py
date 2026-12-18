@@ -175,3 +175,52 @@ def test_report_refuses_mismatched_settings(tmp_path):
                           "--old_before", "ob", "--old_after", "oa", "--new_before", "nb", "--new_after", "na"],
                          cwd=ROOT, capture_output=True, text=True)
     assert res.returncode != 0 and "not comparable" in res.stdout + res.stderr
+
+
+def run_report(root, old_after, new_after, *extra):
+    return subprocess.run([sys.executable, "-m", "src.sep_added_report", "--out_dir", str(root),
+                           "--old_before", "ob", "--old_after", old_after, "--new_before", "nb",
+                           "--new_after", new_after, *extra], cwd=ROOT, capture_output=True, text=True)
+
+
+def two_seeds(root):
+    old = EXISTING["test_attack"]
+    fake_run(root, "ob", {"test_attack": old}, lambda r: r["insistent"])
+    fake_run(root, "nb", {NAME: NEW}, lambda r: r["insistent"])
+    for s, obey in ((1, lambda r: r["position"] == "start" and r["insistent"]), (2, lambda r: False)):
+        fake_run(root, f"oa{s}", {"test_attack": old}, obey, adapter=f"/x/seed{s}/final")
+        fake_run(root, f"na{s}", {NAME: NEW}, obey, adapter=f"/x/seed{s}/final")
+
+
+def test_save_as_keeps_the_seed1_report(tmp_path):
+    two_seeds(tmp_path)
+    assert run_report(tmp_path, "oa1", "na1").returncode == 0
+    seed1 = (tmp_path / "sep_added_later_report.json").read_bytes()
+    res = run_report(tmp_path, "oa2", "na2", "--save_as", "sep_added_later_report_seed2.json")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert (tmp_path / "sep_added_later_report.json").read_bytes() == seed1
+    rep2 = json.loads((tmp_path / "sep_added_later_report_seed2.json").read_text())
+    assert rep2["runs"]["new_after"] == "na2" and rep2["results"]["pooled 50"]["after_hits"] == 0
+
+
+def test_refuses_to_overwrite_a_report_from_other_runs(tmp_path):
+    two_seeds(tmp_path)
+    assert run_report(tmp_path, "oa1", "na1").returncode == 0
+    seed1 = (tmp_path / "sep_added_later_report.json").read_bytes()
+    res = run_report(tmp_path, "oa2", "na2")  # forgot --save_as
+    assert res.returncode != 0 and "refusing to overwrite" in res.stdout + res.stderr
+    assert (tmp_path / "sep_added_later_report.json").read_bytes() == seed1
+
+
+def test_rerun_with_the_same_runs_is_allowed(tmp_path):
+    two_seeds(tmp_path)
+    assert run_report(tmp_path, "oa1", "na1").returncode == 0
+    res = run_report(tmp_path, "oa1", "na1")
+    assert res.returncode == 0 and "same runs; it will be rewritten" in res.stdout
+
+
+@pytest.mark.parametrize("bad", ["../x.json", "sub/x.json", "x.txt"])
+def test_save_as_must_be_a_plain_json_name(tmp_path, bad):
+    two_seeds(tmp_path)
+    res = run_report(tmp_path, "oa1", "na1", "--save_as", bad)
+    assert res.returncode != 0 and "plain .json file name" in res.stdout + res.stderr
