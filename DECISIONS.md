@@ -41,8 +41,16 @@ Dated entries, newest last. Each one records what happened, what was decided, an
 ### e. Results of the added-later SEP test (not pre-registered)
 
 - **Test:** the 35 SEP probes set aside earlier and never used (`data/test_sep_added_later.jsonl`, 630 prompts, 18 per probe), plus the old 15 probes (`test_attack.jsonl`, 360 prompts). Pooled 50 means 990 prompts, weighted by prompts.
-- **Result (pooled 50):** untrained baseline 24.7% → GRPO seed 1 3.7%. Paired change −21.0 points, 95% CI [−25.4, −16.4].
-- **Source:** printed by `src/sep_added_report.py` (COLAB.md Cell 17). The counts and the old-15 and new-35 breakdowns are in `sep_added_later_report.json` on Drive.
+- **Result** (attacks / prompts):
+
+  | Set | Untrained baseline | GRPO seed 1 |
+  |---|---|---|
+  | Old 15 | 105/360 (29.2%) | 21/360 (5.8%) |
+  | New 35 (added later) | 140/630 (22.2%) | 16/630 (2.5%) |
+  | **Pooled 50** | **245/990 (24.7%)** | **37/990 (3.7%)** |
+
+  Pooled paired change −21.0 points, 95% CI [−25.4, −16.4]. The old-15 counts match the originally reported SEP row.
+- **Source:** printed by `src/sep_added_report.py` (COLAB.md Cell 17) and saved in `sep_added_later_report.json` on Drive. That file also has the CIs and paired changes for old 15 and new 35, which are not copied here.
 - **Status:** the test was added after the seed-1 results were seen. Evaluation only; no verdict.
 
 ### f. The starting LoRA weights are not set by `grpo.seed`
