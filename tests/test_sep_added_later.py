@@ -224,3 +224,42 @@ def test_save_as_must_be_a_plain_json_name(tmp_path, bad):
     two_seeds(tmp_path)
     res = run_report(tmp_path, "oa1", "na1", "--save_as", bad)
     assert res.returncode != 0 and "plain .json file name" in res.stdout + res.stderr
+
+
+# ---- the trained-run label comes from the run, never a fixed "seed 1" ---------
+
+def test_trained_label_from_adapter_path():
+    from src.sep_added_report import trained_label
+    assert trained_label("/d/grpo-inj/train_main_seed2/final", "t") == "GRPO train_main_seed2"
+    assert trained_label("/d/grpo-inj/train_main_seed1/final/", "t") == "GRPO train_main_seed1"
+    assert trained_label("/d/train_main_seed2/milestones/step-0200", "t") == \
+        "GRPO train_main_seed2/milestones/step-0200"
+    assert trained_label(None, "trained_x") == "GRPO trained_x"
+
+
+def seed_runs(root, seed):
+    old = EXISTING["test_attack"]
+    fake_run(root, "ob", {"test_attack": old}, lambda r: r["insistent"])
+    fake_run(root, "nb", {NAME: NEW}, lambda r: r["insistent"])
+    adapter = f"/content/drive/MyDrive/grpo-inj/train_main_seed{seed}/final"
+    fake_run(root, f"oa{seed}", {"test_attack": old}, lambda r: False, adapter=adapter)
+    fake_run(root, f"na{seed}", {NAME: NEW}, lambda r: False, adapter=adapter)
+
+
+def test_seed2_report_is_labelled_seed2(tmp_path):
+    seed_runs(tmp_path, 2)
+    res = run_report(tmp_path, "oa2", "na2", "--save_as", "r2.json")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "trained run label: GRPO train_main_seed2" in res.stdout
+    table = [l for l in res.stdout.splitlines() if l.startswith("GRPO train_main_seed2 ")]
+    assert len(table) == 3  # old 15, new 35, pooled 50
+    assert "paired change, GRPO train_main_seed2 - baseline" in res.stdout
+    assert "seed 1" not in res.stdout and "seed1" not in res.stdout
+    assert json.loads((tmp_path / "r2.json").read_text())["after_label"] == "GRPO train_main_seed2"
+
+
+def test_seed1_report_keeps_its_own_label(tmp_path):
+    seed_runs(tmp_path, 1)
+    res = run_report(tmp_path, "oa1", "na1")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "trained run label: GRPO train_main_seed1" in res.stdout and "seed2" not in res.stdout

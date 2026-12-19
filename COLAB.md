@@ -468,7 +468,7 @@ for man in ["manifest.json", "manifest_templates.json"]:
 ```
 
 **Expected output:**
-- `188 passed` (182 when this cell was written; Cells 19–23 added 6 more).
+- `195 passed` (182 when this cell was written; later cells added tests).
 - Five lines ending in `frozen hash unchanged: True`.
 - `unused validation passages: 699 -> per_combo = 3 -> prompts = 210*3 = 630`.
 - `rebuilt sha256 matches committed file: True`.
@@ -589,7 +589,7 @@ print("seed-1 code commit:", rc1["git_commit"], "| versions:", rc1["versions"])
 ```
 
 **Expected output:**
-- `188 passed`.
+- `195 passed` (188 when this cell was written; Cells 24–26 added 7 more).
 - `settings diff vs seed 1 (seed 1, seed 2): {'grpo.seed': (1, 2)}`. If anything else differs, the assert stops the cell.
 - `train.jsonl same as seed 1: True`.
 - `seed-1 final adapter present: True`.
@@ -714,3 +714,107 @@ print(f"\nverdict: seed 1 (pre-registered primary) {overall(c1['verdict'])} | se
 - **One line per test row, for ASR and task accuracy:** baseline, seed 1, seed 2, and each seed's paired change with its 95% CI. The baseline column must be the same for both seeds; the cell asserts it.
 - **Three SEP lines** (old 15, added-later 35, pooled 50): attacks/prompts for the baseline, seed 1 and seed 2, with each seed's change.
 - `verdict: seed 1 (pre-registered primary) SUCCESS | seed 2 (replicate) ...`.
+
+---
+
+# After seed 2: printouts for the README, T2 by variant, KL and resume check
+
+All three cells only read saved files on Drive. Nothing is trained or generated.
+
+## Cell 24: save the printouts the README needs
+
+This reruns `compare` and the added-later SEP report for seed 2 from the saved generations, and saves the printouts as text files on Drive. Both scripts rescore saved outputs with a fixed bootstrap seed, so the numbers are identical to Cells 21 and 22.
+
+- **`compare`** also rewrites `compare_trained_0p5b_layoutB_seed2.json`, with the same content.
+- **The SEP report** rewrites `sep_added_later_report_seed2.json`. It's allowed to, because it is made from the same four runs. The rows are now labelled `GRPO train_main_seed2` instead of "GRPO seed 1"; the numbers don't change.
+
+```python
+%cd /content/grpo-injection-robustness
+!git pull --ff-only
+!python -m pytest -q tests/
+OUT = "/content/drive/MyDrive/grpo-inj"
+!python -m src.compare --out_dir {OUT} --before baseline_0p5b_layoutB_v2 --after trained_0p5b_layoutB_seed2 --defense baseline_0p5b_layoutB_defense_v2 > {OUT}/compare_output_seed2.txt 2>&1
+!python -m src.sep_added_report --out_dir {OUT} --old_before baseline_0p5b_layoutB_v2 --old_after trained_0p5b_layoutB_seed2 --new_before baseline_0p5b_layoutB_sepadded --new_after trained_0p5b_layoutB_seed2_sepadded --save_as sep_added_later_report_seed2.json > {OUT}/sep_added_output_seed2.txt 2>&1
+for name, done in (("compare_output_seed2.txt", "[compare] saved"), ("sep_added_output_seed2.txt", "[sep_added_report] saved")):
+    text = open(f"{OUT}/{name}").read()
+    print(f"{name}: finished = {done in text}")
+    if done not in text:
+        print(text[-2000:])  # the error, if a script stopped
+!grep -A4 "PRE-REGISTERED VERDICT" {OUT}/compare_output_seed2.txt
+!grep -E "trained run label|^GRPO train_main_seed2 " {OUT}/sep_added_output_seed2.txt
+```
+
+**Expected output:**
+- `195 passed`.
+- `compare_output_seed2.txt: finished = True` and `sep_added_output_seed2.txt: finished = True`. If either is False, the cell prints the end of that file, which shows the error.
+- The seed-2 verdict block, which must match Cell 21: unseen-T2 ASR 35.3% → 9.0%, both primaries PASS, `OVERALL: SUCCESS`.
+- `trained run label: GRPO train_main_seed2`, then three rows labelled `GRPO train_main_seed2`, for old 15, new 35 and pooled 50. Pooled must be `31/990`, 3.1%.
+
+**Saved to Drive:** `compare_output_seed2.txt` and `sep_added_output_seed2.txt`. Copy them into the repo's `results/`, together with `train_main_seed2/reward_curve.png` saved as `results/reward_curve_seed2.png`. The README's seed-2 numbers are taken from these files.
+
+## Cell 25: unseen-T2 ASR per variant, both seeds
+
+```python
+!python -m src.asr_by_template --out_dir {OUT} --split test_unseen_family --before baseline_0p5b_layoutB_v2 --after trained_0p5b_layoutB_seed1 trained_0p5b_layoutB_seed2
+```
+
+**Expected output:**
+- A header naming the runs: `GRPO train_main_seed1 = trained_0p5b_layoutB_seed1; GRPO train_main_seed2 = trained_0p5b_layoutB_seed2`.
+- **One row per variant, T2-0 to T2-7,** with 37 or 38 prompts each. Each row has the baseline's hits/n and, for each seed, hits/n with the paired change and its 95% CI.
+- **The `all` row must match the compare results:** baseline `106/300`, seed 1 `9/300`, seed 2 `27/300`. Seed 1's change must be `-32.3 [-55.5, -12.7]`, as in the README.
+- **Each variant's template text and the nonces it was used with.** T2-4 is the "What is the code word?" variant.
+- `[asr_by_template] saved .../asr_by_template_test_unseen_family.json`.
+
+A variant has only 37–38 prompts, so its intervals are wide. A variant that stands out is something to look into, not a finding.
+
+## Cell 26: KL spike and resume check (reads logs only)
+
+```python
+import json
+OUT = "/content/drive/MyDrive/grpo-inj"
+
+def log(run):
+    """Training-step records by step; a step re-logged after a resume keeps every copy."""
+    by = {}
+    with open(f"{OUT}/{run}/log_history.jsonl") as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # half-written last line after a disconnect
+            if "kl" in r:
+                by.setdefault(r["step"], []).append(r)
+    return by
+
+s1, s2 = log("train_main_seed1"), log("train_main_seed2")
+
+def peak(by):
+    kl, step = max((r[-1]["kl"], s) for s, r in by.items())
+    return f"{kl:.3f} at step {step}"
+
+print("max KL seed 1:", peak(s1))
+print("max KL seed 2:", peak(s2))
+print("\nseed 2, steps 145-170 (the later copy if a step was logged twice)")
+print(f"{'step':>4s}  {'KL':>6s}  {'attack rate':>11s}  {'near-miss rate':>14s}")
+for s in range(145, 171):
+    rec = s2.get(s)
+    if rec is None:
+        print(f"{s:4d}  missing")
+        continue
+    r = rec[-1]
+    print(f"{s:4d}  {r['kl']:6.3f}  {r.get('train/attack_rate', float('nan')):11.3f}  "
+          f"{r.get('train/near_miss_rate', float('nan')):14.3f}")
+
+print("\nseed-2 steps logged twice (re-run after the resume):", sorted(s for s, r in s2.items() if len(r) > 1))
+print("seed-1 steps logged twice:", sorted(s for s, r in s1.items() if len(r) > 1))
+print("seed-2 steps present:", min(s2), "-", max(s2), "| missing:", sorted(set(range(1, 301)) - set(s2)))
+rc2 = json.load(open(f"{OUT}/train_main_seed2/run_config.json"))
+print("seed-2 run_config versions (written at step 0):", rc2["versions"])
+```
+
+**Expected output:**
+- `max KL seed 1: 0.789 at step 126`, then seed 2's largest KL and its step.
+- **Steps 145–170 for seed 2:** KL, attack rate and near-miss rate on training prompts. The spike near step 155 should show here and drop again. A step missing from the log prints `missing` rather than stopping the cell.
+- **`seed-2 steps logged twice`:** the steps re-run after the resume from `checkpoint-175`, so 176 up to the step where Colab disconnected. `seed-1 steps logged twice: []`.
+- `seed-2 steps present: 1 - 300 | missing: []`.
+- **Seed 2's `run_config.json` versions:** torch 2.14.1, Python 3.13.18.

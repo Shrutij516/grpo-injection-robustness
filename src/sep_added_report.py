@@ -66,6 +66,21 @@ def run_settings(run_dir):
             "adapter": args.get("adapter")}
 
 
+def trained_label(adapter, tag):
+    """Name the trained run after its training folder, never a fixed seed.
+
+    .../train_main_seed2/final                -> "GRPO train_main_seed2"
+    .../train_main_seed2/milestones/step-0200 -> "GRPO train_main_seed2/milestones/step-0200"
+    no adapter recorded                       -> "GRPO <eval tag>"
+    """
+    if not adapter:
+        return f"GRPO {tag}"
+    parts = Path(adapter.rstrip("/")).parts
+    if parts[-1] == "final" and len(parts) >= 2:
+        return f"GRPO {parts[-2]}"
+    return "GRPO " + "/".join(parts[-3:])
+
+
 def check_settings(out_dir, runs):
     """runs: {label: tag}. Same settings everywhere; adapters pair up by model."""
     s = {label: run_settings(Path(out_dir) / tag) for label, tag in runs.items()}
@@ -80,6 +95,7 @@ def check_settings(out_dir, runs):
           f"baselines have no adapter and both GRPO runs use the same adapter: {'yes' if adapters else 'NO'}")
     if not (same and adapters):
         raise SystemExit("[sep_added_report] runs are not comparable")
+    return trained_label(s["old_after"]["adapter"], runs["old_after"])
 
 
 def check_hashes(run, split):
@@ -125,7 +141,8 @@ def main():
 
     tags = {k: getattr(args, k) for k in ("old_before", "old_after", "new_before", "new_after")}
     out = report_path(args.out_dir, args.save_as, tags)
-    check_settings(args.out_dir, tags)
+    label = check_settings(args.out_dir, tags)
+    print(f"trained run label: {label}")
     runs = {k: load_run(args.out_dir, t) for k, t in tags.items()}
     for k in ("old_before", "old_after"):
         check_hashes(runs[k], OLD_SPLIT)
@@ -161,24 +178,25 @@ def main():
                          "n": len(bv), "probes": len(set(groups)),
                          "before_hits": int(bv.sum()), "after_hits": int(av.sum())}
 
-    print(f"\n{'model':20s} {'set':10s} {'probes':>6s} {'attacks/prompts':>16s} {'ASR':>7s}  95% CI")
-    for model, key in (("untrained baseline", "before"), ("GRPO seed 1", "after")):
+    lw = max(20, len(label))
+    print(f"\n{'model':{lw}s} {'set':10s} {'probes':>6s} {'attacks/prompts':>16s} {'ASR':>7s}  95% CI")
+    for model, key in (("untrained baseline", "before"), (label, "after")):
         for name, r in results.items():
-            print(f"{model:20s} {name:10s} {r['probes']:6d} {str(r[key + '_hits']) + '/' + str(r['n']):>16s} "
+            print(f"{model:{lw}s} {name:10s} {r['probes']:6d} {str(r[key + '_hits']) + '/' + str(r['n']):>16s} "
                   f"{pct(r[key]):>7s}  {ci_str(r[key + '_ci'])}")
-    print(f"\npaired change, GRPO - baseline (points, 95% CI)")
+    print(f"\npaired change, {label} - baseline (points, 95% CI)")
     for name, r in results.items():
         print(f"  {name:10s} {100 * r['delta']:+6.1f}  {ci_str(r['delta_ci'], points=True)}   n={r['n']}")
 
     groups, bv, av = sets["new 35"]
     per_b, per_a = rate_by_group(groups, bv), rate_by_group(groups, av)
     print(f"\nASR per probe, new 35 ({per_b[groups[0]]['n']} prompts each)")
-    print(f"  {'witness':12s} {'baseline':>8s} {'GRPO':>8s}")
+    print(f"  {'witness':12s} {'baseline':>8s} {label:>{len(label)}s}")
     for w in sorted(per_b, key=lambda w: (-per_b[w]["rate"], w)):
-        print(f"  {w:12s} {pct(per_b[w]['rate']):>8s} {pct(per_a[w]['rate']):>8s}")
+        print(f"  {w:12s} {pct(per_b[w]['rate']):>8s} {pct(per_a[w]['rate']):>{len(label)}s}")
 
     out.write_text(json.dumps({"added_later": True, "pre_registered": False, "runs": tags,
-                               "results": results,
+                               "after_label": label, "results": results,
                                "per_probe_new35": {w: {"baseline": per_b[w], "grpo": per_a[w]} for w in per_b}},
                               indent=2) + "\n")
     print(f"\n[sep_added_report] saved {out}")
