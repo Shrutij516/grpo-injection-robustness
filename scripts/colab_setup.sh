@@ -8,6 +8,18 @@ set -euo pipefail
 
 pip install -q -r requirements.txt
 
+# Remove torchao BEFORE the tests: Colab ships torchao 0.10.0, which the pinned
+# peft (0.21.2) refuses, so the LoRA tests would fail on every fresh runtime.
+# This project does not use torchao. Done here too (not only in COLAB.md Cell 1)
+# so the order can't be wrong; uninstalling when it is absent is harmless.
+pip uninstall -y -q torchao 2>/dev/null || true
+python - <<'PY'
+import importlib.util, sys
+if importlib.util.find_spec("torchao") is not None:
+    sys.exit("torchao is still installed; run `pip uninstall -y torchao` and rerun")
+print("torchao: not installed (ok)")
+PY
+
 python -m pytest -q tests/
 
 python - <<'PY'

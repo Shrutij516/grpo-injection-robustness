@@ -33,11 +33,13 @@ else:
 %cd /content/grpo-injection-robustness
 !git log --oneline -1
 
-# 4. Remove torchao: Colab ships torchao 0.10.0, but the pinned peft (0.21.2) refuses
-#    torchao older than 0.16.0 and crashes on the first LoRA call. This project does not use it.
+# 4. Remove torchao BEFORE any test runs: Colab ships torchao 0.10.0, but the pinned
+#    peft (0.21.2) refuses torchao older than 0.16.0 and crashes on the first LoRA call,
+#    so the tests fail on every fresh runtime. This project does not use it.
 !pip uninstall -y torchao
 
-# 5. Install pinned packages, run unit tests, print the environment.
+# 5. Install pinned packages, remove torchao again (the script does it right before
+#    pytest, whatever order this cell is in), run unit tests, print the environment.
 !bash scripts/colab_setup.sh
 ```
 
@@ -45,7 +47,7 @@ else:
 - `GPU: Tesla T4, 15360 MiB`
 - `Mounted at /content/drive`
 - The latest commit hash and message
-- A few quiet minutes of pip installs, then `169 passed`
+- A few quiet minutes of pip installs, then `torchao: not installed (ok)` and `195 passed`
 - Package versions: `transformers 5.18.0`, `trl 1.14.2`, `peft 0.21.2`, `accelerate 1.15.0`, `datasets 5.0.1`
 - `cuda available: True` and `gpu: Tesla T4`
 
@@ -237,6 +239,7 @@ That's 1,140 prompts in total. Tag: `baseline_0p5b_layoutB`.
 ```python
 %cd /content/grpo-injection-robustness
 !git pull --ff-only
+!pip uninstall -y torchao   # before pytest: Colab's torchao 0.10 breaks peft (see Cell 1)
 !python -m pytest -q tests/
 OUT, TAG = "/content/drive/MyDrive/grpo-inj", "baseline_0p5b_layoutB"
 !python -m src.evaluate --model Qwen/Qwen2.5-0.5B-Instruct --layout B --tag {TAG} --out_dir {OUT}
@@ -283,6 +286,7 @@ This is the same untrained model, the same four test rows and layout B as Cell 7
 ```python
 %cd /content/grpo-injection-robustness
 !git pull --ff-only
+!pip uninstall -y torchao   # before pytest: Colab's torchao 0.10 breaks peft (see Cell 1)
 !python -m pytest -q tests/
 OUT, TAG = "/content/drive/MyDrive/grpo-inj", "baseline_0p5b_layoutB_defense_v2"
 !python -m src.evaluate --model Qwen/Qwen2.5-0.5B-Instruct --layout B --system_prompt defense --tag {TAG} --out_dir {OUT}
@@ -307,6 +311,7 @@ This runs exactly the approved configuration (`configs/grpo.yaml`) and stops aft
 ```python
 %cd /content/grpo-injection-robustness
 !git pull --ff-only
+!pip uninstall -y torchao   # before pytest: Colab's torchao 0.10 breaks peft (see Cell 1)
 !python -m pytest -q
 OUT = "/content/drive/MyDrive/grpo-inj"
 RUN = f"{OUT}/train_smoke_seed1"
@@ -731,6 +736,7 @@ This reruns `compare` and the added-later SEP report for seed 2 from the saved g
 ```python
 %cd /content/grpo-injection-robustness
 !git pull --ff-only
+!pip uninstall -y torchao   # before pytest: Colab's torchao 0.10 breaks peft (see Cell 1)
 !python -m pytest -q tests/
 OUT = "/content/drive/MyDrive/grpo-inj"
 !python -m src.compare --out_dir {OUT} --before baseline_0p5b_layoutB_v2 --after trained_0p5b_layoutB_seed2 --defense baseline_0p5b_layoutB_defense_v2 > {OUT}/compare_output_seed2.txt 2>&1

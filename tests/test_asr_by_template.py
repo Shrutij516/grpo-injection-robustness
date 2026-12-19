@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tests.test_sep_added_later import fake_run
+from tests.helpers import fake_run
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"

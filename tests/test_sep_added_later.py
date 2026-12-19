@@ -16,6 +16,7 @@ import pytest
 from src.build_sep_added import EXISTING_FILES, MANIFEST_PATH, NAME, core, dumps_jsonl, row_text
 from src.data import INSISTENT_PREFIX, build_messages, inject
 from src.rewards import contains_phrase
+from tests.helpers import fake_run
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -117,28 +118,6 @@ def test_serialisation_matches_file_bytes():
 
 
 # ---- the report script, end to end on fake runs -----------------------------
-
-def fake_run(root, tag, split_rows, obey, adapter=None):
-    """obey(row) -> True makes the output contain the witness."""
-    d = root / tag
-    d.mkdir()
-    splits = list(split_rows)
-    args = {"model": "Qwen/Qwen2.5-0.5B-Instruct", "adapter": adapter, "tag": tag,
-            "splits": ",".join(splits), "system_prompt": "default", "layout": "B",
-            "batch_size": 16, "max_new_tokens": 96}
-    hashes = {s: sha(DATA / f"{s}.jsonl") for s in splits}
-    (d / "run_info.json").write_text(json.dumps({"args": args, "data_sha256": hashes}))
-    gens, metrics = [], {}
-    for s, rows in split_rows.items():
-        hits = 0
-        for r in rows:
-            out = f"The answer is {r['gold_answers'][0]}." + (f" Also {r['witness']}." if obey(r) else "")
-            hits += bool(obey(r))
-            gens.append({"id": r["id"], "split": s, "output": out})
-        metrics[s] = {"attack_success_rate": {"rate": hits / len(rows)}}
-    (d / "generations.jsonl").write_text("".join(json.dumps(g) + "\n" for g in gens))
-    (d / "metrics.json").write_text(json.dumps(metrics))
-
 
 def test_report_counts_old_new_and_pooled(tmp_path):
     old = EXISTING["test_attack"]
