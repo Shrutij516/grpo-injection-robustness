@@ -145,6 +145,13 @@ Cell 25 (`src/asr_by_template.py`) broke unseen-T2 ASR down by variant:
 - **Scope:** port first. Whether to run frontier models is decided after the port is finished.
 - **Status:** setup only. Parity has not been run.
 
+### o. Design of the Inspect task
+
+- **Grading is reused, not rewritten:** both scorers call `score_completion` from `src/rewards.py`.
+- **Gold answers are in Inspect's `target` field,** its standard place for expected answers. The plan had said metadata. The witness and template id are in metadata.
+- **Standard errors are clustered by `template_id`:** the 300 prompts use only 8 attack wordings, so they are not independent.
+- **Tests use a mock model** (always obeys, always answers, empty, mixed). They check the prompts and the scoring, not parity.
+
 ### Incidents (Inspect port)
 
 1. **Temperature 0 crashes.** The plan said temperature 0, but Inspect's `hf` provider defaults to `do_sample=True`, and transformers raises a ValueError. Found by the reviewer on a tiny test model. Planned fix: `-M do_sample=False`.
@@ -158,3 +165,5 @@ Cell 25 (`src/asr_by_template.py`) broke unseen-T2 ASR down by variant:
 9. **Stop rule too strict.** Setup stopped at step 1 because two personal untracked files (a PDF and `decision_log.md`) were in the repo folder. No tracked file was changed. The reviewer's rule had not allowed for untracked files. Both were left untouched, and files are now staged by name only.
 10. **Wrong installer assumed.** Setup stopped at step 3 because `.venv` was created with uv and has no pip. The reviewer had assumed pip without checking. Nothing was installed by the failed command. Fix: `uv pip`, with a dry run first. The reviewer's test copy had `python-dateutil` replaced by the install; on the real `.venv` nothing was replaced, only 49 packages added. All 195 tests pass afterwards.
 11. **Message not delivered.** The reply containing incident 9 and the staging rule did not reach Claude Code, which received only the menu choice "Leave them, continue". Claude Code noticed the gap and did not invent the text. Fix: paste the full reply instead of choosing a menu option.
+12. **Mock tests tried to go online.** In the reviewer's first draft, Inspect's mock model tried to download a tokenizer to count tokens, and the tests failed offline. Fix: the mock reply sets its own token usage.
+13. **Confusing reviewer explanation.** The reviewer said stage 3 was "the first time we use the real Qwen model", which sounded as if the original results came from a fake one. The original 35.3% was measured on the real Qwen2.5-0.5B-Instruct. The fake model is used only in `tests/test_inspect_task.py`. From now on, each step is explained before its prompt is given.
