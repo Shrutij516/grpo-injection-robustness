@@ -131,3 +131,30 @@ Cell 25 (`src/asr_by_template.py`) broke unseen-T2 ASR down by variant:
 - **Bug:** `src/sep_added_report.py` printed "GRPO seed 1" for any trained run, so Cell 22's seed-2 printout labelled seed 2 as seed 1.
 - **Impact:** the numbers and the saved `sep_added_later_report_seed2.json` were correct, since the JSON stores the real run tags.
 - **Fix:** commit `b7c5890`. The label now comes from the run's adapter path (`GRPO train_main_seed2`) and is saved as `after_label`. Cell 24 reran the report with the fixed label.
+
+## 2026-12-28
+
+### n. Port the unseen-T2 eval to Inspect AI (planned)
+
+- **What:** a port of an existing test to a standard format. Not a new benchmark.
+- **Reused unchanged:** `data/test_unseen_family.jsonl` and `score_completion` in `src/rewards.py`.
+- **Stages:** setup, write the task, 20-prompt trial, parity check on all 300, write-up.
+- **Parity target:** untrained Qwen2.5-0.5B-Instruct, layout B: ASR 106/300 (35.3%), gold answer present 33.7%.
+- **How parity is run:** Colab T4, float16, compared per prompt as well as in total.
+- **Rule:** no setting is tuned to force a match. Any difference is explained before a result is claimed.
+- **Scope:** port first. Whether to run frontier models is decided after the port is finished.
+- **Status:** setup only. Parity has not been run.
+
+### Incidents (Inspect port)
+
+1. **Temperature 0 crashes.** The plan said temperature 0, but Inspect's `hf` provider defaults to `do_sample=True`, and transformers raises a ValueError. Found by the reviewer on a tiny test model. Planned fix: `-M do_sample=False`.
+2. **Import error.** `from src.rewards import ...` fails under `inspect eval` with ModuleNotFoundError. Planned fix: the task file adds the repo root to `sys.path`.
+3. **Precision mismatch.** Inspect loaded the reviewer's test model in bfloat16, while `src/evaluate.py` uses float16 on GPU. Planned fix: `-M dtype=float16`.
+4. **"Greedy" was incomplete.** The original eval also applies the repetition penalty of 1.1 from Qwen's `generation_config.json`. Not changed; to be stated in the README.
+5. **Missing section.** The plan assumed DECISIONS.md had an Incidents section. It did not, so this one was added.
+6. **Reviewer limits.** The reviewer's workspace cannot reach Hugging Face, so 7 of the 195 tests could not run there and the real model has not been run by the reviewer.
+7. **Unclear reviewer explanations.** The reviewer said "300 documents" instead of "300 prompts", mixed two sets of step numbers, and raised frontier models before the port was done. Corrected in the review chat.
+8. **Ambiguous first draft.** The first draft of the setup prompt had vague stop conditions and did not name the Python path. Rewritten before use.
+9. **Stop rule too strict.** Setup stopped at step 1 because two personal untracked files (a PDF and `decision_log.md`) were in the repo folder. No tracked file was changed. The reviewer's rule had not allowed for untracked files. Both were left untouched, and files are now staged by name only.
+10. **Wrong installer assumed.** Setup stopped at step 3 because `.venv` was created with uv and has no pip. The reviewer had assumed pip without checking. Nothing was installed by the failed command. Fix: `uv pip`, with a dry run first. The reviewer's test copy had `python-dateutil` replaced by the install; on the real `.venv` nothing was replaced, only 49 packages added. All 195 tests pass afterwards.
+11. **Message not delivered.** The reply containing incident 9 and the staging rule did not reach Claude Code, which received only the menu choice "Leave them, continue". Claude Code noticed the gap and did not invent the text. Fix: paste the full reply instead of choosing a menu option.

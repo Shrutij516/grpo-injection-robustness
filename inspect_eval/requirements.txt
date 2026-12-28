@@ -1,0 +1,2 @@
+# Released 2026-12-16; meets this repo's rule of using releases at least ~10 days old.
+inspect-ai==0.3.298
