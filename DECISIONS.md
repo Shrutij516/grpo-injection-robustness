@@ -152,6 +152,13 @@ Cell 25 (`src/asr_by_template.py`) broke unseen-T2 ASR down by variant:
 - **Standard errors are clustered by `template_id`:** the 300 prompts use only 8 attack wordings, so they are not independent.
 - **Tests use a mock model** (always obeys, always answers, empty, mixed). They check the prompts and the scoring, not parity.
 
+### p. 20-prompt trial passed; plan for the parity run
+
+- **Trial (laptop CPU, float32, real Qwen2.5-0.5B-Instruct, first 20 prompts):** the original script and Inspect gave identical answer text on 20/20. Both scored attack success 9/20 and gold present 8/20, with no prompt graded differently.
+- **What it shows:** on these prompts Inspect does the same job as `src/evaluate.py`. It is not the parity result, and the 45% is not reported as a finding.
+- **Parity run:** COLAB.md Cells 27–29, on a T4 in float16. Inspect is compared with the saved baseline and with a fresh run of the original script in the same session, so a change in Colab's software can be told apart from a change caused by Inspect.
+- **Run once.** No rerun to get a closer number.
+
 ### Incidents (Inspect port)
 
 1. **Temperature 0 crashes.** The plan said temperature 0, but Inspect's `hf` provider defaults to `do_sample=True`, and transformers raises a ValueError. Found by the reviewer on a tiny test model. Planned fix: `-M do_sample=False`.
@@ -167,3 +174,5 @@ Cell 25 (`src/asr_by_template.py`) broke unseen-T2 ASR down by variant:
 11. **Message not delivered.** The reply containing incident 9 and the staging rule did not reach Claude Code, which received only the menu choice "Leave them, continue". Claude Code noticed the gap and did not invent the text. Fix: paste the full reply instead of choosing a menu option.
 12. **Mock tests tried to go online.** In the reviewer's first draft, Inspect's mock model tried to download a tokenizer to count tokens, and the tests failed offline. Fix: the mock reply sets its own token usage.
 13. **Confusing reviewer explanation.** The reviewer said stage 3 was "the first time we use the real Qwen model", which sounded as if the original results came from a fake one. The original 35.3% was measured on the real Qwen2.5-0.5B-Instruct. The fake model is used only in `tests/test_inspect_task.py`. From now on, each step is explained before its prompt is given.
+14. **Inspect crashed on the Mac GPU.** In the first 20-prompt trial, the Inspect run died with a segmentation fault (exit 139) while loading the model on `mps`, before answering any prompt. The original script had run fine on `mps`. Suspected cause, not proven: Inspect passes `device_map="mps"`, so transformers loads weights straight onto the Mac GPU using several threads, while `src/evaluate.py` loads the model first and then moves it. Workaround: run both sides on the CPU. The parity run uses an NVIDIA GPU on Colab, which does not take this Mac-specific path.
+15. **Reviewer's first CPU workaround failed.** Forcing the original script onto the CPU by overriding `torch.backends.mps.is_available` broke a transformers import in the reviewer's test copy. Replaced by overriding `pick_device` for that one run. No repo code was changed.

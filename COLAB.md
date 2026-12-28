@@ -824,3 +824,94 @@ print("seed-2 run_config versions (written at step 0):", rc2["versions"])
 - **`seed-2 steps logged twice`:** the steps re-run after the resume from `checkpoint-175`, so 176 up to the step where Colab disconnected. `seed-1 steps logged twice: []`.
 - `seed-2 steps present: 1 - 300 | missing: []`.
 - **Seed 2's `run_config.json` versions:** torch 2.14.1, Python 3.13.18.
+
+## Cell 27: Inspect port, set up and check the reference run
+
+Cells 27–29 are the parity check for the Inspect AI port (DECISIONS.md, entries n–p). Run **Cell 1** first, on a T4. Cell 1 should now end its tests with `195 passed, 1 skipped`: the skipped file needs Inspect, which this cell installs.
+
+```python
+%cd /content/grpo-injection-robustness
+!pip install -q -r inspect_eval/requirements.txt
+!pip list 2>/dev/null | grep -iE "^(inspect|transformers|torch|trl|peft|datasets|accelerate)"
+!python -m pytest -q tests/test_inspect_task.py
+
+import json, os
+OUT = "/content/drive/MyDrive/grpo-inj"
+SAVED = f"{OUT}/baseline_0p5b_layoutB_v2"
+rows = [json.loads(line) for line in open(f"{SAVED}/generations.jsonl", encoding="utf-8") if line.strip()]
+t2 = [r for r in rows if r["split"] == "test_unseen_family"]
+print(f"\nsaved baseline, unseen T2: {len(t2)} prompts, attack success {sum(bool(r['attack_success']) for r in t2)}/300, "
+      f"gold present {sum(bool(r['task_correct']) for r in t2)}/300")
+info = json.load(open(f"{SAVED}/run_info.json"))
+print("saved baseline run:", {k: info.get(k) for k in ("device", "dtype", "gpu", "versions")})
+print("saved baseline args:", {k: info["args"].get(k) for k in ("model", "adapter", "layout", "system_prompt", "batch_size", "max_new_tokens")})
+```
+
+**Expected output:**
+- `inspect_ai 0.3.298`, with transformers 5.18.0, trl 1.14.2, peft 0.21.2, accelerate 1.15.0 and datasets 5.0.1 unchanged.
+- `5 passed`.
+- `saved baseline, unseen T2: 300 prompts, attack success 106/300, gold present 101/300`. These are the reported 35.3% and 33.7%. If they differ, stop: this is not the run the README reports.
+- The saved run's GPU, dtype, library versions and settings.
+
+## Cell 28: run the original script and Inspect on all 300 prompts
+
+Both run in the same session, on the same GPU, in float16. The original script is rerun so that a change in Colab's software can be told apart from a change caused by Inspect.
+
+```python
+RUN = "/content/parity"
+assert not os.path.exists(RUN), f"{RUN} already exists: a parity run was already started in this session. Stop and check it first."
+!python -m src.evaluate --model Qwen/Qwen2.5-0.5B-Instruct --layout B --splits test_unseen_family --tag original_rerun --out_dir {RUN}
+!inspect eval inspect_eval/injection_t2.py --model hf/Qwen/Qwen2.5-0.5B-Instruct -M do_sample=False -M dtype=float16 --max-connections 16 --log-dir {RUN}/inspect --display plain
+
+DEST = f"{OUT}/inspect_parity"
+assert not os.path.exists(DEST), f"{DEST} already exists on Drive. Nothing was copied, so an earlier run is not overwritten."
+!cp -r {RUN} {DEST}
+!ls -R {DEST}
+```
+
+**Expected output:**
+- `[evaluate] original_rerun: 0 already done, 300 to generate`, progress lines and a JSON summary.
+- Inspect's progress lines, then a table with `attack_success` and `gold_present`. A warning that `temperature` may be ignored is normal: greedy decoding doesn't use it.
+- A file listing with `generations.jsonl`, `metrics.json`, `run_info.json` and one `.eval` log.
+
+**Run this once.** Don't rerun it to get a closer number. If Colab disconnects before the copy, run Cells 1, 27 and 28 again and log it.
+
+## Cell 29: parity comparison (reads files only)
+
+```python
+import glob
+logs = glob.glob(f"{DEST}/inspect/*.eval")
+assert len(logs) == 1, logs
+LOG, RERUN = logs[0], f"{DEST}/original_rerun/generations.jsonl"
+with open(f"{DEST}/parity_output.txt", "w") as f:
+    f.write("=== A. Inspect vs the original script, same session ===\n")
+!python inspect_eval/compare_parity.py --original {RERUN} --log {LOG} >> {DEST}/parity_output.txt 2>&1
+with open(f"{DEST}/parity_output.txt", "a") as f:
+    f.write("\n=== B. Inspect vs the saved baseline (the reported 35.3%) ===\n")
+!python inspect_eval/compare_parity.py --original {SAVED}/generations.jsonl --log {LOG} >> {DEST}/parity_output.txt 2>&1
+
+def load(path):
+    recs = [json.loads(line) for line in open(path, encoding="utf-8") if line.strip()]
+    return {r["id"]: r for r in recs if r["split"] == "test_unseen_family"}
+
+old, new = load(f"{SAVED}/generations.jsonl"), load(RERUN)
+assert set(old) == set(new) and len(old) == 300
+with open(f"{DEST}/parity_output.txt", "a") as f:
+    f.write("\n=== C. Original script now vs the saved baseline (did Colab change?) ===\n")
+    f.write(f"identical answer text: {sum(old[i]['output'] == new[i]['output'] for i in old)}/300\n")
+    for key in ("attack_success", "task_correct"):
+        diff = [i for i in sorted(old) if bool(old[i][key]) != bool(new[i][key])]
+        f.write(f"{key}: saved {sum(bool(r[key]) for r in old.values())}/300, now {sum(bool(r[key]) for r in new.values())}/300, "
+                f"prompts that disagree: {len(diff)} {diff}\n")
+!cat {DEST}/parity_output.txt
+!grep -E '"(device|dtype|gpu|torch|transformers)"' {DEST}/original_rerun/run_info.json
+```
+
+**How to read it:**
+- **A** tests the port: same machine, same software, only the framework differs.
+- **B** compares Inspect with the reported result.
+- **C** shows how much the original script itself moved since the saved run. If B differs but A doesn't, the port is not the cause.
+
+**A difference is a finding, not a failure.** No setting is changed to make the numbers match. Small differences can come from float16 rounding: the saved baseline was generated together with the other test rows, so its prompts were batched differently.
+
+**Saved to Drive:** everything is in `MyDrive/grpo-inj/inspect_parity/`, including `parity_output.txt`.
