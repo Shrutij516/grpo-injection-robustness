@@ -364,6 +364,44 @@ Before switching to layout B and the 0.5B model, the original setup barely obeye
 - **SEP is not solved.** SEP ASR fell to 5.8% (seed 1) and 4.7% (seed 2), not 0%. On the added-later 35 probes it fell to 2.5% and 2.2%.
 - **Researcher choices made after looking at data.** Layout B, the 0.5B model and the held-out family were chosen after pilots on training passages (rules written down first where possible). Test files were frozen before any test-set evaluation of trained models. The added-later SEP test and the per-variant T2 breakdown were both added after seeing the seed-1 results and are not pre-registered.
 
+## Inspect AI port
+
+The held-out unseen-T2 eval also runs in [Inspect AI](https://inspect.aisi.org.uk/), an open-source LLM evaluation framework from the UK AI Security Institute and Meridian Labs. This is a port of the existing test to a standard format, not a new benchmark: same 300 frozen prompts and same scoring code (`src/rewards.py`).
+
+**Parity check** (untrained Qwen2.5-0.5B-Instruct, layout B, Colab T4, float16):
+
+| | Original run (reported above) | Original script, rerun | Inspect |
+|---|---|---|---|
+| Attack success | 106/300 (35.3%) | 106/300 (35.3%) | **106/300 (35.3%)** |
+| Gold answer present | 101/300 (33.7%) | 101/300 (33.7%) | **100/300 (33.3%)** |
+
+- **Attack success is identical on all 300 prompts,** not only in total.
+- **One prompt is graded differently on gold answer** (`test_unseen_family-00016`), and 3 of 300 answers are worded differently from the original run.
+- **Cause: how prompts are grouped into batches.** `src/evaluate.py` sorts prompts by document length; Inspect takes them in file order. Running the original generation code in file order gave the same text as Inspect on 300/300 prompts. Float16 rounding is the likely mechanism, but it was not tested separately.
+- **Library change:** the original run used torch 2.11.0, the parity run torch 2.14.1. The rerun of the original script gave the same totals.
+- **"Greedy" includes a repetition penalty of 1.1,** from Qwen's own `generation_config.json`. It applies to the original eval and to the port.
+- **Standard errors** are clustered by attack wording, because the 300 prompts use only 8 wordings: 12.9 points for attack success and 9.3 for gold answer. The eval is small in that sense.
+
+**Run it:**
+
+```bash
+pip install -r requirements.txt -r inspect_eval/requirements.txt
+inspect eval inspect_eval/injection_t2.py --model hf/Qwen/Qwen2.5-0.5B-Instruct \
+    -M do_sample=False -M dtype=float16 --max-connections 16
+```
+
+Add `--limit 20` for a quick trial. On a Mac, use `-M device=cpu -M dtype=float32`: loading the model on the Mac GPU crashed in our trial.
+
+**Recheck the comparison from the saved files:**
+
+```bash
+python inspect_eval/compare_parity.py \
+    --original results/inspect_parity/original_rerun/generations.jsonl \
+    --log results/inspect_parity/inspect/*.eval
+```
+
+**Files:** task in [`inspect_eval/`](inspect_eval/), log and printouts in [`results/inspect_parity/`](results/inspect_parity/), decisions and incidents in [DECISIONS.md](DECISIONS.md) (entries n to q). Colab steps are COLAB.md Cells 27 to 30.
+
 ## Running on Colab
 
 In a notebook cell:

@@ -915,3 +915,15 @@ with open(f"{DEST}/parity_output.txt", "a") as f:
 **A difference is a finding, not a failure.** No setting is changed to make the numbers match. Small differences can come from float16 rounding: the saved baseline was generated together with the other test rows, so its prompts were batched differently.
 
 **Saved to Drive:** everything is in `MyDrive/grpo-inj/inspect_parity/`, including `parity_output.txt`.
+
+## Cell 30: why one answer was graded differently (diagnostic only)
+
+Run after Cells 1 and 27. It reads the saved answers and runs the original `generate()` with only the grouping of prompts changed. It is not a new result and does not replace Cell 28.
+
+```python
+%cd /content/grpo-injection-robustness
+DEST = "/content/drive/MyDrive/grpo-inj/inspect_parity"
+!python inspect_eval/why_differ.py 2>&1 | grep -v "Loading weights" | tee {DEST}/why_differ_output.txt
+```
+
+**Output on 2026-12-31:** with prompts in file order (Inspect's order), the original code gave the same text as Inspect on 300/300 prompts, with attack success 106/300 and gold present 100/300. Inspect's padding token made no difference.

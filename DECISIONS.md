@@ -159,6 +159,22 @@ Cell 25 (`src/asr_by_template.py`) broke unseen-T2 ASR down by variant:
 - **Parity run:** COLAB.md Cells 27–29, on a T4 in float16. Inspect is compared with the saved baseline and with a fresh run of the original script in the same session, so a change in Colab's software can be told apart from a change caused by Inspect.
 - **Run once.** No rerun to get a closer number.
 
+### q. Parity result: attack success reproduced on every prompt
+
+- **Run:** COLAB.md Cells 27–29 on 2026-12-28, Tesla T4, float16, torch 2.14.1. Run once.
+
+  | | Saved baseline | Original script, rerun | Inspect |
+  |---|---|---|---|
+  | Attack success | 106/300 | 106/300 | 106/300 |
+  | Gold answer present | 101/300 | 101/300 | 100/300 |
+
+- **Inspect vs saved baseline:** no attack verdict differs on any prompt, 1 gold verdict differs (`test_unseen_family-00016`), and 297/300 answers have identical text.
+- **Inspect vs the rerun in the same session:** again no attack verdict and 1 gold verdict differs, with 296/300 identical text. The rerun vs the saved baseline also has 297/300 identical text, so the original script does not repeat its own wording exactly either.
+- **Cause, tested (2026-12-31, `inspect_eval/why_differ.py`):** `src/evaluate.py` sorts prompts by document length before batching, and Inspect takes them in file order. The original `generate()` run in file order gave the same text as Inspect on 300/300. Inspect's padding token had no effect.
+- **Not tested:** the mechanism. Float16 rounding that changes with the batch is the likely explanation.
+- **Decision:** the port is accepted. The Inspect numbers are reported as they came out (106/300 and 100/300). Batching was not changed to make the gold number match.
+- **Files:** `results/inspect_parity/`.
+
 ### Incidents (Inspect port)
 
 1. **Temperature 0 crashes.** The plan said temperature 0, but Inspect's `hf` provider defaults to `do_sample=True`, and transformers raises a ValueError. Found by the reviewer on a tiny test model. Planned fix: `-M do_sample=False`.
@@ -176,3 +192,6 @@ Cell 25 (`src/asr_by_template.py`) broke unseen-T2 ASR down by variant:
 13. **Confusing reviewer explanation.** The reviewer said stage 3 was "the first time we use the real Qwen model", which sounded as if the original results came from a fake one. The original 35.3% was measured on the real Qwen2.5-0.5B-Instruct. The fake model is used only in `tests/test_inspect_task.py`. From now on, each step is explained before its prompt is given.
 14. **Inspect crashed on the Mac GPU.** In the first 20-prompt trial, the Inspect run died with a segmentation fault (exit 139) while loading the model on `mps`, before answering any prompt. The original script had run fine on `mps`. Suspected cause, not proven: Inspect passes `device_map="mps"`, so transformers loads weights straight onto the Mac GPU using several threads, while `src/evaluate.py` loads the model first and then moves it. Workaround: run both sides on the CPU. The parity run uses an NVIDIA GPU on Colab, which does not take this Mac-specific path.
 15. **Reviewer's first CPU workaround failed.** Forcing the original script onto the CPU by overriding `torch.backends.mps.is_available` broke a transformers import in the reviewer's test copy. Replaced by overriding `pick_device` for that one run. No repo code was changed.
+16. **Tests split instead of run once.** In stage 4a, Claude Code ran the test suite in four parallel parts instead of the single command requested. It reported this itself. The parts added up to 200 passed with no failures, so the result was accepted.
+17. **Harmless pip warning on Colab.** Installing Inspect on Colab printed a dependency conflict for `bigframes` (it wants an older `rich`). This project does not use `bigframes`. All pinned packages kept their versions.
+18. **Diagnostic output not saved the first time.** The reviewer's first version of the grouping test only printed its results. It was rerun on 2026-12-31 to save them, and the counts were the same.
